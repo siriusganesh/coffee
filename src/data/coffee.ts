@@ -513,6 +513,33 @@ export const bags: Bag[] = [
     tastingNotes: ['fig', 'dried raspberry', 'dark chocolate'],
     chartColor: '#3a73a8',
   },
+  {
+    bean: 'Merry & Bright',
+    roaster: 'La Cosecha',
+    roastDate: '2026-12-21',
+    specialRelease: true,
+    type: 'blend',
+    roastScale: 56,
+    origin: 'Mexico + Guatemala',
+    tastingNotes: ['dark chocolate', 'honey graham', 'fig'],
+    elevation: '1,200–2,200 MASL',
+    chartColor: '#8e1f35',
+  },
+  {
+    bean: 'Ethiopia',
+    roaster: 'La Cosecha',
+    roastDate: '2026-12-15',
+    type: 'single origin',
+    process: 'natural',
+    roastScale: 31,
+    origin: 'Yirgacheffe, Ethiopia',
+    tastingNotes: ['plum', 'black tea', 'apricot'],
+    producer: 'Biloya smallholder farms',
+    elevation: '1,800 MASL',
+    varieties: ['Ethiopian Heirloom'],
+    harvest: 'November–April',
+    chartColor: '#b07a1c',
+  },
 ];
 
 // Derive roastLevel from roastScale so the band always follows the number.
