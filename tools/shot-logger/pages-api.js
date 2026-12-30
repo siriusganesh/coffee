@@ -10,7 +10,7 @@
 // Auth: a fine-grained PAT (this repo only, Actions read/write) kept in this
 // browser's localStorage. It never leaves the device except to api.github.com.
 (function () {
-  const REPO = 'siriusganesh/siriusganesh.com';
+  const REPO = 'siriusganesh/coffee';
   const WORKFLOW = 'shot-logger.yml';
   const K_TOKEN = 'shotLogger.token';
   const K_SAVED = 'shotLogger.saved';
