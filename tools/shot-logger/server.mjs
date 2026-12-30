@@ -266,7 +266,7 @@ async function pickBranchName(base = `coffee-log-${localToday()}`) {
   throw new Error('could not find a free branch name');
 }
 
-function commitMessage(shots, edits = [], bagOps = []) {
+function commitMessage(shots, edits = [], bagOps = [], deletes = []) {
   const parts = [];
   if (shots.length) {
     const [, m, d] = shots[0].date.split('-').map(Number);
@@ -281,6 +281,13 @@ function commitMessage(shots, edits = [], bagOps = []) {
   } else if (edits.length > 1) {
     parts.push(`correct ${edits.length} shots`);
   }
+  if (deletes.length === 1) {
+    const e = deletes[0].expect;
+    const [, m, d] = e.date.split('-').map(Number);
+    parts.push(`delete ${m}/${d} ${e.bean} shot`);
+  } else if (deletes.length > 1) {
+    parts.push(`delete ${deletes.length} shots`);
+  }
   for (const op of bagOps) {
     if (op.op === 'rebuy') {
       const [, m, d] = op.date.split('-').map(Number);
@@ -292,7 +299,7 @@ function commitMessage(shots, edits = [], bagOps = []) {
   return `coffee: ${parts.join('; ')}`;
 }
 
-export async function runPipeline(job, shots, edits = [], bagOps = []) {
+export async function runPipeline(job, shots, edits = [], bagOps = [], deletes = []) {
   const worktree = path.join('/tmp', 'shot-logger', `wt-${Date.now()}`);
   let branch = null;
   try {
@@ -302,6 +309,7 @@ export async function runPipeline(job, shots, edits = [], bagOps = []) {
     branch = await pickBranchName(
       shots.length ? undefined
         : edits.length ? `coffee-correct-${localToday()}`
+        : deletes.length ? `coffee-delete-${localToday()}`
         : `coffee-bags-${localToday()}`,
     );
     jlog(job, `Creating worktree on ${branch}…`);
@@ -380,19 +388,42 @@ export async function runPipeline(job, shots, edits = [], bagOps = []) {
       ed.merged = merged;
     }
 
+    // Then deletes, highest index first so the lower indices stay valid. The
+    // whole entry must match what the page showed, not only its numbers.
+    for (const del of [...deletes].sort((a, b) => b.index - a.index)) {
+      const orig = mod.brews[del.index];
+      if (!orig || JSON.stringify(orig) !== JSON.stringify(del.expect))
+        throw new Error('entry changed on main since page load — reload and retry');
+      const blocks = findEntryBlocks(source);
+      const b = blocks[del.index];
+      if (!b) throw new Error('entry block not found — delete via chat instead');
+      if (source.slice(b.start, b.end).includes('//'))
+        throw new Error('entry contains comments — delete via chat instead');
+      source = source.slice(0, b.start) + source.slice(b.end + 1); // + 1: the newline
+    }
+
     if (shots.length) source = insertEntry(source, shots.map(formatEntry).join('\n'));
     await writeFile(wtCoffee, source, 'utf8');
 
     // The edited file must import cleanly, have the right counts, and show
     // every correction and bag change.
     const check = await import(pathToFileURL(wtCoffee).href + '?t=' + Date.now());
-    if (check.brews.length !== mod.brews.length + shots.length)
+    if (check.brews.length !== mod.brews.length + shots.length - deletes.length)
       throw new Error('entry count mismatch after write');
     const rebuys = bagOps.filter((o) => o.op === 'rebuy').length;
     if (check.bags.length !== mod.bags.length + rebuys)
       throw new Error('bag count mismatch after write');
+    // Every entry that was not edited or deleted must be unchanged.
+    const deleted = new Set(deletes.map((d) => d.index));
+    const edited = new Set(edits.map((e) => e.index));
+    const newIndex = (i) => i - deletes.filter((d) => d.index < i).length;
+    mod.brews.forEach((e, i) => {
+      if (deleted.has(i) || edited.has(i)) return;
+      if (JSON.stringify(check.brews[newIndex(i)]) !== JSON.stringify(e))
+        throw new Error('verification failed — an untouched entry changed');
+    });
     for (const ed of edits) {
-      const now = check.brews[ed.index];
+      const now = check.brews[newIndex(ed.index)];
       if (now.yieldG !== ed.merged.yieldG || now.timeS !== ed.merged.timeS || now.doseG !== ed.merged.doseG)
         throw new Error('verification failed — corrected entry does not match');
     }
@@ -407,9 +438,9 @@ export async function runPipeline(job, shots, edits = [], bagOps = []) {
       if (op.op === 'rebuy' && (bag.openedDate || bag.closedDate))
         throw new Error('re-added bag should have no lifecycle dates');
     }
-    jlog(job, `${shots.length} added, ${edits.length} corrected, ${bagOps.length} bag change${bagOps.length === 1 ? '' : 's'}; coffee.ts verified.`);
+    jlog(job, `${shots.length} added, ${edits.length} corrected, ${deletes.length} deleted, ${bagOps.length} bag change${bagOps.length === 1 ? '' : 's'}; coffee.ts verified.`);
 
-    await openPrAndMerge(job, worktree, branch, commitMessage(shots, edits, bagOps));
+    await openPrAndMerge(job, worktree, branch, commitMessage(shots, edits, bagOps, deletes));
     branch = null;
   } catch (err) {
     job.status = 'error';
@@ -503,14 +534,15 @@ async function waitForChecks(job, prUrl) {
   return 'timeout';
 }
 
-/** Validate a { shots, edits, bagOps } batch. Shared by the HTTP API and
+/** Validate a { shots, edits, bagOps, deletes } batch. Shared by the HTTP API and
  *  the CI entry point (ship.mjs) used by the GitHub Pages logger. */
 export function validateBatch(body) {
   const shots = Array.isArray(body?.shots) ? body.shots : [];
   const edits = Array.isArray(body?.edits) ? body.edits : [];
   const bagOps = Array.isArray(body?.bagOps) ? body.bagOps : [];
-  if (!shots.length && !edits.length && !bagOps.length)
-    return { shots, edits, bagOps, errs: ['nothing submitted'] };
+  const deletes = Array.isArray(body?.deletes) ? body.deletes : [];
+  if (!shots.length && !edits.length && !bagOps.length && !deletes.length)
+    return { shots, edits, bagOps, deletes, errs: ['nothing submitted'] };
   const dateRe = /^\d{4}-\d{2}-\d{2}$/;
   const errs = [
     ...shots.flatMap((s, i) => validate(s).map((e) => `shot ${i + 1}: ${e}`)),
@@ -518,6 +550,16 @@ export function validateBatch(body) {
       const out = validate(ed.entry ?? {}).map((e) => `correction ${i + 1}: ${e}`);
       if (!Number.isInteger(ed.index) || ed.index < 0 || !ed.expect)
         out.push(`correction ${i + 1}: bad index/expect`);
+      return out;
+    }),
+    ...deletes.flatMap((del, i) => {
+      const out = [];
+      if (!Number.isInteger(del.index) || del.index < 0 || !del.expect?.date)
+        out.push(`delete ${i + 1}: bad index/expect`);
+      if (deletes.findIndex((d) => d.index === del.index) !== i)
+        out.push(`delete ${i + 1}: same shot is listed twice`);
+      if (edits.some((ed) => ed.index === del.index))
+        out.push(`delete ${i + 1}: same shot also has a correction`);
       return out;
     }),
     ...bagOps.flatMap((op, i) => {
@@ -529,7 +571,7 @@ export function validateBatch(body) {
       return out;
     }),
   ];
-  return { shots, edits, bagOps, errs };
+  return { shots, edits, bagOps, deletes, errs };
 }
 
 // ---------------------------------------------------------------------------
@@ -562,16 +604,18 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, job);
     }
     if (req.method === 'POST' && req.url === '/api/log') {
-      const { shots, edits, bagOps, errs } = validateBatch(await readBody(req));
+      const { shots, edits, bagOps, deletes, errs } = validateBatch(await readBody(req));
       if (errs.length) return send(res, 400, { errors: errs });
       const { id, job } = newJob();
       for (const s of shots)
         jlog(job, `Logging ${s.date} ${s.bean}: ${s.doseG}g → ${s.yieldG}g in ${s.timeS}s`);
       for (const ed of edits)
         jlog(job, `Correcting ${ed.entry.date} ${ed.entry.bean}: ${ed.entry.doseG}g → ${ed.entry.yieldG}g in ${ed.entry.timeS}s`);
+      for (const { expect: e } of deletes)
+        jlog(job, `Deleting ${e.date} ${e.bean}: ${e.doseG}g → ${e.yieldG}g in ${e.timeS}s`);
       for (const op of bagOps)
         jlog(job, `Bag ${op.op === 'rebuy' ? 'add' : op.op}: ${op.bean} (${op.date})`);
-      runPipeline(job, shots, edits, bagOps); // fire and forget; UI polls
+      runPipeline(job, shots, edits, bagOps, deletes); // fire and forget; UI polls
       return send(res, 200, { jobId: id });
     }
     send(res, 404, { error: 'not found' });
@@ -677,6 +721,7 @@ ${mode === 'pages' ? PAGES_HEAD + '\n' + scaleTag(scaleVer) : ''}
               align-items: center; justify-content: flex-end; margin: -.35rem 0; }
   #batch a { color: #c84113; text-decoration: none; cursor: pointer; }
   #recent a { color: #13294b; text-decoration: none; cursor: pointer; }
+  #recent a.del { color: #c84113; }
   #scaleBox { margin-top: 1rem; }
   #scaleBox button { margin-top: .6rem; }
   #scaleLive { display: flex; align-items: center; gap: .6rem; margin-top: .6rem; }
@@ -807,10 +852,28 @@ function shotLine(e) {
 
 function renderRecent() {
   $('recent').innerHTML = [...state.recent].reverse().map((r) =>
-    \`<li><span>\${shotLine(r.entry)}</span><a data-i="\${r.index}">edit</a></li>\`).join('');
-  document.querySelectorAll('#recent a').forEach((a) => {
+    \`<li><span>\${shotLine(r.entry)}</span><a class="edit" data-i="\${r.index}">edit</a><a class="del" data-i="\${r.index}">delete</a></li>\`).join('');
+  document.querySelectorAll('#recent a.edit').forEach((a) => {
     a.onclick = () => startEdit(+a.dataset.i);
   });
+  document.querySelectorAll('#recent a.del').forEach((a) => {
+    a.onclick = () => queueDelete(+a.dataset.i);
+  });
+}
+
+const deleteQueued = (index) => batch.some((it) => it.kind === 'delete' && it.index === index);
+
+// Queue only: nothing is deleted until the batch ships, and "remove" in the
+// batch list undoes it. A queued correction to the same shot is dropped.
+function queueDelete(index) {
+  const r = state.recent.find((x) => x.index === index);
+  if (!r || deleteQueued(index)) return;
+  if (editing?.index === index) endEdit();
+  for (let i = batch.length - 1; i >= 0; i--)
+    if (batch[i].kind === 'edit' && batch[i].index === index) batch.splice(i, 1);
+  batch.push({ kind: 'delete', index, entry: r.entry });
+  renderBatch();
+  showBatch();
 }
 
 let editing = null; // { index, entry } while correcting a past shot
@@ -818,6 +881,7 @@ let editing = null; // { index, entry } while correcting a past shot
 function startEdit(index) {
   const r = state.recent.find((x) => x.index === index);
   if (!r) return;
+  if (deleteQueued(index)) { alert('This shot is queued for deletion. Remove that from the batch first.'); return; }
   editing = r;
   const e = r.entry;
   $('date').value = e.date;
@@ -865,7 +929,7 @@ function batchLine(it) {
     const when = it.op === 'rebuy' ? \`new roast \${it.date}\` : it.date;
     return \`\${verb} bag: \${it.bean} · \${when}\`;
   }
-  return \`\${it.kind === 'edit' ? 'fix: ' : ''}\${shotLine(it.entry)}\`;
+  return \`\${it.kind === 'edit' ? 'fix: ' : it.kind === 'delete' ? 'delete: ' : ''}\${shotLine(it.entry)}\`;
 }
 
 function renderBatch() {
@@ -965,6 +1029,8 @@ $('go').onclick = async () => {
     shots: batch.filter((it) => it.kind === 'log').map((it) => it.entry),
     edits: batch.filter((it) => it.kind === 'edit')
       .map(({ index, entry, expect }) => ({ index, entry, expect })),
+    deletes: batch.filter((it) => it.kind === 'delete')
+      .map(({ index, entry }) => ({ index, expect: entry })),
     bagOps: batch.filter((it) => it.kind === 'bag')
       .map(({ op, bean, roastDate, date }) => ({ op, bean, roastDate, date })),
   };

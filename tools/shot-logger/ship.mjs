@@ -26,7 +26,7 @@ try {
   process.exit(1);
 }
 
-const { shots, edits, bagOps, errs } = validateBatch(body);
+const { shots, edits, bagOps, deletes, errs } = validateBatch(body);
 if (errs.length) {
   console.error(errs.join('\n'));
   await report(errs, 'error');
@@ -34,7 +34,7 @@ if (errs.length) {
 }
 
 const { job } = newJob();
-await runPipeline(job, shots, edits, bagOps);
+await runPipeline(job, shots, edits, bagOps, deletes);
 // An error after the PR opened means the batch is already in that PR: report
 // it as pr-open (merge gate fails, page keeps the batch out of the queue)
 // rather than error (page re-queues the batch, which would duplicate it).

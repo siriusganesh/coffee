@@ -49,13 +49,14 @@ github.com/BooKooCode/OpenSource, `bookoo_mini_scale/protocols.md`.
   wastes ~8 runner-minutes), so the gate is the Cloudflare Pages build,
   which still fails on a broken site. A failed or timed-out check leaves
   the PR open for manual review instead of merging.
-- **Retroactive edits, no deletes.** The last 10 shots can be corrected from
-  the UI. Corrections queue in the same batch as new shots and everything
+- **Retroactive edits and deletes.** The last 10 shots can be corrected or
+  deleted from the UI. Both queue in the same batch as new shots and everything
   ships as one commit/PR on the single ship button — nothing pushes until
   then. Each correction is verified by re-importing the file and comparing
-  the entry. Deleting shots is deliberately unsupported — bad shots get a
-  `flag` and stay visible, per the chart's design. Entries containing
-  comments refuse app edits so comments are never destroyed.
+  the entry. A delete runs only if the whole entry still matches what the page
+  showed. Delete is for entries that are not real shots; bad shots get a `flag`
+  and stay visible, per the chart's design. Entries containing comments refuse
+  app edits and deletes so comments are never destroyed.
 - **State reads from origin/main, not the checkout.** The app merges its own
   PRs, so the local checkout lags; bag defaults and edit indices must track
   what is actually deployed.
