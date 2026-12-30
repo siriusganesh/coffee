@@ -7207,7 +7207,6 @@ export const brews: BrewEntry[] = [
     temp: 'Mid',
     puckScreen: true,
     method: 'espresso',
-    notes: 'Test',
   },
 ];
 
