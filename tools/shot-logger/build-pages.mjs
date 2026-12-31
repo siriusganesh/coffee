@@ -27,5 +27,6 @@ await writeFile(path.join(out, 'index.html'), renderPage('pages', scaleVer));
 for (const f of scaleFiles) await copyFile(path.join(here, f), path.join(out, f));
 await writeFile(path.join(out, 'state.json'), JSON.stringify(state));
 await copyFile(path.join(here, 'pages-api.js'), path.join(out, 'pages-api.js'));
+await copyFile(path.join(here, 'apple-touch-icon.png'), path.join(out, 'apple-touch-icon.png'));
 await writeFile(path.join(out, '.nojekyll'), '');
 console.log(`Built shot logger page in ${out} (${state.recent.length} recent shots, ${state.bags.length} open bags)`);
